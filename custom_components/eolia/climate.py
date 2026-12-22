@@ -150,6 +150,9 @@ class EoliaClimateEntity(EoliaEntity, ClimateEntity):
     # particular was confusing without it. Does NOT affect the entity's own name:
     # `_attr_name = None` above always wins over any translation-key-driven naming.
     _attr_translation_key = "eolia"
+    # Both spellings: Home Assistant 2026.12 renamed the climate temperature members to
+    # native_* (old names stop working in 2027.11); older releases only read the old ones.
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = TEMPERATURE_STEP
     _attr_min_temp = TARGET_TEMPERATURE_RANGE[0]
@@ -228,14 +231,22 @@ class EoliaClimateEntity(EoliaEntity, ClimateEntity):
         return operation_mode_key(status.operation_mode)
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         status = self._status
         return status.inside_temp if status else None
 
     @property
-    def target_temperature(self) -> float | None:
+    def current_temperature(self) -> float | None:
+        return self.native_current_temperature
+
+    @property
+    def native_target_temperature(self) -> float | None:
         status = self._status
         return status.temperature if status else None
+
+    @property
+    def target_temperature(self) -> float | None:
+        return self.native_target_temperature
 
     @property
     def fan_mode(self) -> str | None:
