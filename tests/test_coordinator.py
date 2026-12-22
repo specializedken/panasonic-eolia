@@ -15,7 +15,11 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.eolia.const import CONTROL_REQUEST_FIELDS, CUSTOM_SETTINGS_REQUEST_FIELDS
+from custom_components.eolia.const import (
+    CONTROL_REQUEST_FIELDS,
+    CUSTOM_SETTINGS_REQUEST_FIELDS,
+    MODEL_DEPENDENT_FIELDS,
+)
 from custom_components.eolia.coordinator import EoliaDataUpdateCoordinator
 from custom_components.eolia.exceptions import (
     EoliaApiError,
@@ -1162,3 +1166,81 @@ async def test_unreachable_unit_gives_a_clear_write_error(coordinator, initial_s
     )
     with pytest.raises(HomeAssistantError, match="can't reach the AC"):
         await coordinator.async_set_status(APPLIANCE_ID, wind_volume=3)
+
+
+# --- Fields that only some models have (issue #2) ---------------------------------------
+#
+# A write that carries a field the model lacks is rejected as a whole (E-21291-00007).
+
+
+def _status_without(status_response: dict, *missing: str, **extra) -> EoliaStatus:
+    body = {k: v for k, v in status_response.items() if k not in missing}
+    return EoliaStatus.from_dict({**body, "operation_mode": "Cooling", **extra})
+
+
+async def _payload_of_a_write(coordinator, status: EoliaStatus, **changes) -> dict:
+    coordinator.async_set_updated_data({APPLIANCE_ID: status})
+    coordinator.api.async_set_status.return_value = status
+    await coordinator.async_set_status(APPLIANCE_ID, **changes)
+    return coordinator.api.async_set_status.call_args.args[1]
+
+
+async def test_fields_the_unit_never_reported_are_not_sent(coordinator, status_response):
+    # CS-227CFR-W reports only the basic fields.
+    status = _status_without(status_response, *MODEL_DEPENDENT_FIELDS)
+
+    payload = await _payload_of_a_write(coordinator, status, operation_status=False)
+
+    assert set(payload) == set(CONTROL_REQUEST_FIELDS) - set(MODEL_DEPENDENT_FIELDS)
+
+
+async def test_wind_shield_hit_follows_the_functions_flag_even_when_reported(
+    coordinator, status_response
+):
+    # CS-225DN-W / CS-225DJ-W: GET reports it, a PUT with it is rejected. ai_control is false
+    # in /functions as well, but is accepted there, so it must stay.
+    coordinator.functions[APPLIANCE_ID] = {"wind_shield_hit": False, "ai_control": False}
+
+    payload = await _payload_of_a_write(
+        coordinator, _status_without(status_response), operation_status=False
+    )
+
+    assert "wind_shield_hit" not in payload
+    assert "ai_control" in payload
+
+
+async def test_circulation_is_echoed_only_when_reported(coordinator, status_response):
+    # CS-405DHX2-W rejects every write without it; other models don't know the field.
+    payload = await _payload_of_a_write(
+        coordinator,
+        _status_without(status_response, circulation="auto"),
+        operation_status=False,
+    )
+    assert payload["circulation"] == "auto"
+
+    payload = await _payload_of_a_write(
+        coordinator, _status_without(status_response), operation_status=False
+    )
+    assert "circulation" not in payload
+
+
+async def test_a_requested_field_is_sent_even_if_the_unit_never_reported_it(
+    coordinator, status_response
+):
+    status = _status_without(status_response, "nanoex")
+
+    payload = await _payload_of_a_write(coordinator, status, nanoex=False)
+
+    assert payload["nanoex"] is False
+
+
+async def test_a_saved_mode_profile_cannot_bring_a_missing_field_back(
+    coordinator, status_response
+):
+    status = _status_without(status_response, "air_flow", operation_status=True)
+    coordinator._remember(APPLIANCE_ID, status)
+    off = _status_without(status_response, "air_flow", operation_status=False)
+
+    payload = await _payload_of_a_write(coordinator, off, operation_status=True)
+
+    assert "air_flow" not in payload

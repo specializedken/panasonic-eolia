@@ -35,6 +35,7 @@ from .const import (
     ERROR_CODE_DOUBLE_TEMP_RANGE_TOO_NARROW,
     FALLBACK_TEMPERATURE,
     CLEAN_FAMILY_MODES,
+    MODEL_DEPENDENT_FIELDS,
     NO_TARGET_TEMPERATURE_MODES,
     NOT_SET,
     SHIELD_HIT_UNSUPPORTED_MODES,
@@ -186,6 +187,8 @@ class EoliaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EoliaStatus]]):
         # straight into an invalid payload -- live-confirmed 2026-09-23, see const.py's
         # FALLBACK_TEMPERATURE.
         self._temperature_cache: dict[str, float] = {}
+        # Which of MODEL_DEPENDENT_FIELDS each unit has ever reported (see _drop_missing_fields).
+        self._reported_fields: dict[str, set[str]] = {}
         # Per-model capability flags from /products/{code}/functions, keyed by
         # appliance_id. Absent = not fetched (yet, or the fetch failed): treated as
         # "unknown, allow everything" so a failure here never removes working features.
@@ -244,6 +247,7 @@ class EoliaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EoliaStatus]]):
 
     def _remember(self, appliance_id: str, status: EoliaStatus) -> None:
         """Fold a status (from a poll or a write response) into every local cache."""
+        self._reported_fields.setdefault(appliance_id, set()).update(status.reported_fields)
         self._remember_temperature(appliance_id, status)
         self._remember_mode(appliance_id, status)
         self._remember_humidity(appliance_id, status)
@@ -308,6 +312,29 @@ class EoliaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EoliaStatus]]):
                 self._humidity_cache[appliance_id] = value
             else:
                 payload[field] = value
+
+    def _drop_missing_fields(
+        self,
+        appliance_id: str,
+        current: EoliaStatus,
+        payload: dict[str, Any],
+        changes: dict[str, Any],
+    ) -> None:
+        """Remove the fields this model doesn't have: one of them fails the whole write.
+
+        A field the caller asked to change is always sent, so it fails visibly rather than
+        being dropped in silence.
+        """
+        reported = self._reported_fields.get(appliance_id, set()) | current.reported_fields
+        for field in MODEL_DEPENDENT_FIELDS:
+            if field not in changes and field not in reported:
+                payload.pop(field, None)
+        # Reported by CS-225DN-W and CS-225DJ-W, yet rejected in a write: here only the
+        # /functions flag tells.
+        if "wind_shield_hit" not in changes and not self.supports(
+            appliance_id, "wind_shield_hit"
+        ):
+            payload.pop("wind_shield_hit", None)
 
     def _remember_mode(self, appliance_id: str, status: EoliaStatus) -> None:
         mode = status.operation_mode
@@ -479,6 +506,7 @@ class EoliaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EoliaStatus]]):
             payload[key] = value
 
         self._apply_profile(appliance_id, current, payload, changes)
+        self._drop_missing_fields(appliance_id, current, payload, changes)
 
         # ComfortableDehumidification ("Dry") and ClothesDryer both have no user-settable
         # temperature at all -- the server rejects any nonzero value with E-21291-01712
