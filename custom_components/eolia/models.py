@@ -76,6 +76,11 @@ class EoliaStatus:
     # Only reported while operation_mode is ComfortableDehumidification (Dry): the target.
     # Never sent back via to_control_fields() -- the coordinator injects it for Dry only.
     humidity: int | None = None
+    # Only some models report it (e.g. CS-405DHX2-W); those reject a write that leaves it out.
+    circulation: str | None = None
+    # The keys the response really had: the fields above fall back to defaults, which would
+    # hide that a model doesn't have one (see const.MODEL_DEPENDENT_FIELDS).
+    reported_fields: frozenset[str] = frozenset()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
@@ -103,6 +108,8 @@ class EoliaStatus:
             operation_priority=data.get("operation_priority"),
             operation_token=data.get("operation_token"),
             humidity=_optional_int(data.get("humidity")),
+            circulation=data.get("circulation"),
+            reported_fields=frozenset(data),
         )
 
     def to_control_fields(self) -> dict[str, Any]:
@@ -129,6 +136,8 @@ class EoliaStatus:
         }
         # Defensive: keep this in sync with CONTROL_REQUEST_FIELDS minus silence_control.
         assert set(payload) == set(CONTROL_REQUEST_FIELDS) - {"silence_control"}
+        if self.circulation is not None:
+            payload["circulation"] = self.circulation
         return payload
 
 

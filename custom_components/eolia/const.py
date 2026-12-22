@@ -374,6 +374,19 @@ CONTROL_REQUEST_FIELDS = (
     "wind_shield_hit",
 )
 
+# Not every model has these. GET /status leaves out the ones a model lacks, and a write that
+# carries one anyway is rejected as a whole with E-21291-00007 (issue #2). The /functions flags
+# can't replace this check: airquality, nanoex and ai_control are accepted on models that
+# report them while /functions says false.
+MODEL_DEPENDENT_FIELDS = (
+    "ai_control",
+    "air_flow",
+    "airquality",
+    "nanoex",
+    "wind_direction_horizon",
+    "wind_shield_hit",
+)
+
 # wind_volume (fan speed): live-confirmed 2026-09-23 against the app -- 0=auto, 1=lowest
 # ("minimal"), 5=highest ("max"). 2-4 weren't individually confirmed but fit the obvious
 # linear pattern between confirmed neighbors. See tests/fixtures/live_captures/08-09.
