@@ -514,3 +514,18 @@ async def test_set_preset_mode_sends_the_wire_value(coordinator, preset):
     coordinator.async_set_status.assert_awaited_once_with(
         APPLIANCE_ID, operation_status=True, operation_mode="CoolDehumidifying"
     )
+
+
+# Home Assistant 2026.12 reads native_*; older releases read the old names.
+def test_temperatures_are_exposed_under_both_spellings(coordinator):
+    coordinator.async_set_updated_data(
+        {
+            APPLIANCE_ID: EoliaStatus.from_dict(
+                {"appliance_id": APPLIANCE_ID, "inside_temp": 26.5, "temperature": 25.0}
+            )
+        }
+    )
+    entity = EoliaClimateEntity(coordinator, APPLIANCE_ID)
+
+    assert entity.native_current_temperature == entity.current_temperature == 26.5
+    assert entity.native_target_temperature == entity.target_temperature == 25.0
